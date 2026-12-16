@@ -1,5 +1,5 @@
 aiogram
-yt_dlp
+yt-dlp>=2026.12.12
 requests
 beautifulsoup4
 python-dotenv
