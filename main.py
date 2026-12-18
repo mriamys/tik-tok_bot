@@ -29,8 +29,13 @@ from aiogram.types import (
 from aiogram.filters import Command
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
+from webapp import fetch_tiktok_video_stats, start_webapp_server
+
 # --- КОНФИГУРАЦИЯ ---
 BOT_TOKEN = os.getenv("BOT_TOKEN")
+BOT_USERNAME = os.getenv("BOT_USERNAME", "download_dme_bot")
+MINIAPP_SHORT_NAME = os.getenv("MINIAPP_SHORT_NAME", "comments")
+WEBAPP_PORT = int(os.getenv("WEBAPP_PORT", "8095"))
 CHANNEL_ID = int(os.getenv("CHANNEL_ID", "-1003334578127"))
 ADMIN_ID = int(os.getenv("ADMIN_ID", "723550550"))  # Ваш ID для управления ссылками
 CHECK_INTERVAL = int(os.getenv("CHECK_INTERVAL", "1800"))
@@ -126,6 +131,19 @@ def init_db():
             muted_until TEXT
         )
     """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS channel_posts (
+            video_id TEXT PRIMARY KEY,
+            chat_id INTEGER NOT NULL,
+            message_id INTEGER NOT NULL,
+            video_url TEXT NOT NULL,
+            posted_at TEXT NOT NULL,
+            last_updated_at TEXT,
+            last_plays INTEGER DEFAULT 0,
+            last_likes INTEGER DEFAULT 0,
+            last_comments INTEGER DEFAULT 0
+        )
+    """)
     # Миграция tiktok_accounts
     cursor.execute("PRAGMA table_info(tiktok_accounts)")
     acc_cols = [row[1] for row in cursor.fetchall()]
@@ -161,6 +179,175 @@ def mark_video_sent(video_id, account_url):
     cursor.execute("INSERT OR IGNORE INTO sent_videos (video_id, account_url) VALUES (?, ?)", (video_id, account_url))
     conn.commit()
     conn.close()
+
+
+def save_channel_post(video_id: str, chat_id: int, message_id: int, video_url: str, stats: dict = None):
+    """Сохраняет ID сообщения поста в канале для автообновления статистики под видео."""
+    st = stats or {}
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        INSERT INTO channel_posts
+            (video_id, chat_id, message_id, video_url, posted_at, last_updated_at, last_plays, last_likes, last_comments)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(video_id) DO UPDATE SET
+            chat_id = excluded.chat_id,
+            message_id = excluded.message_id,
+            video_url = excluded.video_url,
+            last_updated_at = excluded.last_updated_at,
+            last_plays = excluded.last_plays,
+            last_likes = excluded.last_likes,
+            last_comments = excluded.last_comments
+        """,
+        (
+            str(video_id),
+            int(chat_id),
+            int(message_id),
+            video_url,
+            now_iso,
+            now_iso,
+            int(st.get("playCount") or 0),
+            int(st.get("diggCount") or 0),
+            int(st.get("commentCount") or 0),
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_channel_post(video_id: str):
+    """Возвращает (chat_id, message_id, video_url, last_plays, last_likes, last_comments) или None."""
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT chat_id, message_id, video_url, last_plays, last_likes, last_comments FROM channel_posts WHERE video_id = ?",
+        (str(video_id),),
+    )
+    row = cursor.fetchone()
+    conn.close()
+    return row
+
+
+def get_stored_video_url(video_id: str):
+    """Находит URL видео по video_id в channel_posts или sent_videos."""
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("SELECT video_url FROM channel_posts WHERE video_id = ?", (str(video_id),))
+    row = cursor.fetchone()
+    if row and row[0]:
+        conn.close()
+        return row[0]
+    cursor.execute("SELECT account_url FROM sent_videos WHERE video_id = ?", (str(video_id),))
+    row = cursor.fetchone()
+    conn.close()
+    if row and row[0]:
+        return f"{row[0].rstrip('/')}/video/{video_id}"
+    return None
+
+
+def update_channel_post_stats_db(video_id: str, plays: int, likes: int, comments: int):
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        UPDATE channel_posts
+        SET last_updated_at = ?, last_plays = ?, last_likes = ?, last_comments = ?
+        WHERE video_id = ?
+        """,
+        (now_iso, int(plays), int(likes), int(comments), str(video_id)),
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_posts_due_for_stats_refresh(max_items: int = 15):
+    """
+    Возвращает свежие посты (до 48 часов), для которых пора обновить кнопку со статистикой:
+    - возраст < 1 ч -> каждые 15 мин
+    - возраст < 6 ч -> каждый 1 ч
+    - возраст < 24 ч -> каждые 3 ч
+    - возраст <= 48 ч -> каждые 12 ч
+    """
+    now = datetime.now()
+    cutoff = (now - timedelta(hours=48)).isoformat(timespec="seconds")
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT video_id, chat_id, message_id, video_url, posted_at, last_updated_at,
+               last_plays, last_likes, last_comments
+        FROM channel_posts
+        WHERE posted_at >= ?
+        ORDER BY posted_at DESC
+        """,
+        (cutoff,),
+    )
+    rows = cursor.fetchall()
+    conn.close()
+
+    due = []
+    for row in rows:
+        vid, chat_id, msg_id, url, posted_at, last_upd, plays, likes, comms = row
+        try:
+            posted_dt = datetime.fromisoformat(posted_at)
+            age_hours = (now - posted_dt).total_seconds() / 3600.0
+            last_dt = datetime.fromisoformat(last_upd) if last_upd else posted_dt
+            since_upd_min = (now - last_dt).total_seconds() / 60.0
+        except ValueError:
+            continue
+
+        if age_hours < 1:
+            interval_min = 15
+        elif age_hours < 6:
+            interval_min = 60
+        elif age_hours < 24:
+            interval_min = 180
+        else:
+            interval_min = 720
+
+        if since_upd_min >= interval_min:
+            due.append(row)
+            if len(due) >= max_items:
+                break
+    return due
+
+
+def format_compact_number(n) -> str:
+    """Форматирует числа вида 12450 -> 12.4K, 1500000 -> 1.5M."""
+    try:
+        n = int(n or 0)
+    except (ValueError, TypeError):
+        return "0"
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.1f}".rstrip("0").rstrip(".") + "M"
+    if n >= 1_000:
+        return f"{n / 1_000:.1f}".rstrip("0").rstrip(".") + "K"
+    return str(n)
+
+
+def get_miniapp_url(video_id: str) -> str:
+    """Прямая ссылка на Mini App шторку комментариев поверх канала."""
+    return f"https://t.me/{BOT_USERNAME}/{MINIAPP_SHORT_NAME}?startapp=v_{video_id}"
+
+
+def build_video_channel_markup(video_id: str, stats: dict = None):
+    """Кнопка под постом в канале: живые метрики + открытие шторки комментариев."""
+    st = stats or {}
+    plays = int(st.get("playCount") or 0)
+    likes = int(st.get("diggCount") or 0)
+    comms = int(st.get("commentCount") or 0)
+
+    if plays > 0 or likes > 0 or comms > 0:
+        label = f"👁 {format_compact_number(plays)}  •  ❤️ {format_compact_number(likes)}  •  💬 {format_compact_number(comms)}"
+    else:
+        label = "💬 Комментарии и статистика"
+
+    kb = InlineKeyboardBuilder()
+    kb.row(make_inline_btn(label, url=get_miniapp_url(video_id)))
+    return kb.as_markup()
 
 
 def is_account_fully_scraped(account_url):
@@ -812,11 +999,19 @@ def download_tiktok_photos(video_url, video_id):
         clean_title = clean_hashtags(desc)
         final_date = format_timestamp(ts, None)
 
+        raw_stats = item_struct.get('stats') or {}
+        photo_stats = {
+            'playCount': int(raw_stats.get('playCount') or 0),
+            'diggCount': int(raw_stats.get('diggCount') or 0),
+            'commentCount': int(raw_stats.get('commentCount') or 0),
+        }
+
         return {
             'images': downloaded_images,
             'title': clean_title,
             'date': final_date,
-            'author': author
+            'author': author,
+            'stats': photo_stats
         }
     except Exception as e:
         logger.error(f"Ошибка загрузки фотопоста {video_id}: {e}")
@@ -943,12 +1138,19 @@ def process_and_download(video_url, video_id):
             d_str = info.get('upload_date')
             final_date = format_timestamp(ts, d_str)
 
+            video_stats = {
+                'playCount': int(info.get('view_count') or 0),
+                'diggCount': int(info.get('like_count') or 0),
+                'commentCount': int(info.get('comment_count') or 0),
+            }
+
             return {
                 'type': 'video',
                 'file_path': final_file,
                 'title': clean_title,
                 'date': final_date,
-                'author': author
+                'author': author,
+                'stats': video_stats
             }
 
         # Вариант 2: Проверяем на фотопост (фотокарусель / слайдшоу)
@@ -961,7 +1163,8 @@ def process_and_download(video_url, video_id):
                 'images': photo_data['images'],
                 'title': photo_data['title'],
                 'date': photo_data['date'],
-                'author': photo_data['author']
+                'author': photo_data['author'],
+                'stats': photo_data.get('stats') or {}
             }
 
         logger.error(f"Публикация {video_id} не была загружена. Stderr: {result.stderr[:200]}")
@@ -1046,6 +1249,7 @@ async def process_single_account(bot: Bot, account: str, full_scan: bool = False
                     title = result.get('title', '')
                     date_str = result.get('date', '')
                     author = result.get('author', 'TikTok')
+                    initial_stats = result.get('stats') or {}
 
                     caption = build_caption(date_str, title, author, video_url)
 
@@ -1087,31 +1291,38 @@ async def process_single_account(bot: Bot, account: str, full_scan: bool = False
                             if os.path.exists(thumb_path):
                                 kwargs["thumbnail"] = FSInputFile(thumb_path)
 
-                            await bot.send_video(
+                            sent_msg = await bot.send_video(
                                 chat_id=CHANNEL_ID,
                                 video=video_input,
                                 caption=caption,
                                 parse_mode="HTML",
                                 supports_streaming=True,
+                                reply_markup=build_video_channel_markup(video_id, initial_stats),
                                 **kwargs,
                             )
                             mark_video_sent(video_id, account)
+                            save_channel_post(video_id, CHANNEL_ID, sent_msg.message_id, video_url, initial_stats)
                             logger.info(f"Видео {video_id} отправлено.")
 
                         elif post_type == 'photos':
                             images = result.get('images', [])
                             if len(images) == 1:
-                                await bot.send_photo(
+                                sent_msg = await bot.send_photo(
                                     chat_id=CHANNEL_ID,
                                     photo=FSInputFile(images[0]),
                                     caption=caption,
-                                    parse_mode="HTML"
+                                    parse_mode="HTML",
+                                    reply_markup=build_video_channel_markup(video_id, initial_stats),
                                 )
+                                save_channel_post(video_id, CHANNEL_ID, sent_msg.message_id, video_url, initial_stats)
                             else:
+                                # Для медиагрупп Telegram не поддерживает inline-кнопки — добавляем ссылку в подпись
+                                miniapp_link = f"\n💬 <a href='{get_miniapp_url(video_id)}'>Комментарии и статистика</a>"
+                                album_caption = caption + miniapp_link if len(caption) + len(miniapp_link) <= 1024 else caption
                                 media = [
                                     InputMediaPhoto(
                                         media=FSInputFile(img),
-                                        caption=caption if idx == 0 else None,
+                                        caption=album_caption if idx == 0 else None,
                                         parse_mode="HTML"
                                     )
                                     for idx, img in enumerate(images[:10])
@@ -1158,6 +1369,60 @@ async def check_videos(bot: Bot, dp: Dispatcher):
             await asyncio.sleep(CHECK_INTERVAL)
     except asyncio.CancelledError:
         logger.info("Цикл скачивания видео остановлен.")
+
+
+async def sync_channel_post_button(bot: Bot, video_id: str, stats: dict):
+    """Обновляет кнопку со статистикой под постом в канале, если цифры изменились."""
+    post = await asyncio.to_thread(get_channel_post, video_id)
+    if not post:
+        return
+    chat_id, message_id, _, last_plays, last_likes, last_comms = post
+    plays = int(stats.get("playCount") or 0)
+    likes = int(stats.get("diggCount") or 0)
+    comms = int(stats.get("commentCount") or 0)
+
+    if plays == 0 and likes == 0 and comms == 0:
+        return
+
+    if (plays, likes, comms) == (last_plays, last_likes, last_comms):
+        await asyncio.to_thread(update_channel_post_stats_db, video_id, plays, likes, comms)
+        return
+
+    try:
+        await bot.edit_message_reply_markup(
+            chat_id=chat_id,
+            message_id=message_id,
+            reply_markup=build_video_channel_markup(video_id, stats),
+        )
+        await asyncio.to_thread(update_channel_post_stats_db, video_id, plays, likes, comms)
+    except exceptions.TelegramBadRequest as e:
+        err = str(e).lower()
+        if "message is not modified" in err:
+            await asyncio.to_thread(update_channel_post_stats_db, video_id, plays, likes, comms)
+        else:
+            logger.debug(f"Не удалось обновить кнопку для {video_id}: {e}")
+    except exceptions.TelegramRetryAfter as e:
+        await asyncio.sleep(e.retry_after)
+    except Exception as e:
+        logger.debug(f"Ошибка обновления кнопки для {video_id}: {e}")
+
+
+async def refresh_recent_post_stats(bot: Bot):
+    """Фоновое автообновление статистики под свежими постами (до 48 часов)."""
+    try:
+        await asyncio.sleep(30)
+        while True:
+            due_posts = await asyncio.to_thread(get_posts_due_for_stats_refresh, 15)
+            for row in due_posts:
+                vid, _, _, url, _, _, _, _, _ = row
+                data = await asyncio.to_thread(fetch_tiktok_video_stats, vid, url)
+                stats = data.get("stats") or {}
+                if stats:
+                    await sync_channel_post_button(bot, vid, stats)
+                await asyncio.sleep(2)
+            await asyncio.sleep(600)
+    except asyncio.CancelledError:
+        logger.info("Задача автообновления статистики остановлена.")
 
 
 async def daily_db_backup(bot: Bot):
@@ -1907,11 +2172,21 @@ async def main():
 
     init_db()
     await setup_bot_commands(bot)
-    logger.info("Бот запущен v9.0 (Удобный UI + Повторные уведомления + Быстрое сжатие + Безопасные HTML-подписи)")
+    logger.info("Бот запущен v10.0 (Mini App комментариев + Живая статистика + Удобный UI + Повторные уведомления)")
+
+    async def on_webapp_stats(video_id: str, stats: dict):
+        await sync_channel_post_button(bot, video_id, stats)
+
+    webapp_runner = await start_webapp_server(
+        port=WEBAPP_PORT,
+        get_video_url_cb=get_stored_video_url,
+        on_stats_fetched_cb=on_webapp_stats,
+    )
 
     polling_task = asyncio.create_task(dp.start_polling(bot))
     video_check_task = asyncio.create_task(check_videos(bot, dp))
     backup_task = asyncio.create_task(daily_db_backup(bot))
+    stats_task = asyncio.create_task(refresh_recent_post_stats(bot))
 
     try:
         await polling_task
@@ -1919,8 +2194,10 @@ async def main():
         logger.info("Останавливаем задачи...")
         video_check_task.cancel()
         backup_task.cancel()
+        stats_task.cancel()
+        await webapp_runner.cleanup()
         try:
-            await asyncio.gather(video_check_task, backup_task)
+            await asyncio.gather(video_check_task, backup_task, stats_task)
         except asyncio.CancelledError:
             logger.info("Задачи остановлены.")
 

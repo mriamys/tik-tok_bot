@@ -6,6 +6,8 @@ services:
     env_file: .env
     environment:
       - TZ=Europe/Kyiv
+    ports:
+      - "127.0.0.1:8095:8095"
     volumes:
       - .:/app
     deploy:
