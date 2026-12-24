@@ -151,7 +151,6 @@
       width: 36px;
       height: 36px;
       border-radius: 50%;
-      object-fit: cover;
       flex-shrink: 0;
       background: linear-gradient(135deg, var(--cyan), var(--pink));
       display: flex;
@@ -161,13 +160,69 @@
       font-size: 14px;
       color: #fff;
       overflow: hidden;
+      position: relative;
+    }
+
+    .avatar.avatar-sm {
+      width: 28px;
+      height: 28px;
+      font-size: 11px;
     }
 
     .avatar img {
+      position: absolute;
+      inset: 0;
       width: 100%;
       height: 100%;
       object-fit: cover;
       display: block;
+    }
+
+    .c-media {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 4px 0 6px;
+    }
+
+    .c-photo {
+      max-width: 200px;
+      max-height: 220px;
+      border-radius: 10px;
+      object-fit: cover;
+      cursor: pointer;
+      display: block;
+      background: rgba(255, 255, 255, 0.05);
+    }
+
+    .c-sticker {
+      max-width: 150px;
+      max-height: 150px;
+      border-radius: 10px;
+      object-fit: contain;
+      display: block;
+    }
+
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(0, 0, 0, 0.88);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .lightbox.open {
+      display: flex;
+    }
+
+    .lightbox img {
+      max-width: 100%;
+      max-height: 90vh;
+      border-radius: 12px;
+      object-fit: contain;
     }
 
     .c-body {
@@ -246,6 +301,9 @@
 
     .reply-item {
       font-size: 13px;
+      display: flex;
+      gap: 8px;
+      align-items: flex-start;
     }
 
     .load-more-wrap {
@@ -323,6 +381,10 @@
 
   <div class="load-more-wrap" id="loadMoreWrap" style="display:none">
     <button class="btn-primary" id="loadMoreBtn">Показать ещё</button>
+  </div>
+
+  <div class="lightbox" id="lightbox" onclick="this.classList.remove('open')">
+    <img id="lightboxImg" src="" alt="" />
   </div>
 
   <script>
@@ -405,29 +467,71 @@
       }
     }
 
+    function openLightbox(url) {
+      const lb = document.getElementById("lightbox");
+      const img = document.getElementById("lightboxImg");
+      img.src = url;
+      lb.classList.add("open");
+    }
+
+    function renderAvatar(cm, small = false) {
+      const initial = (cm.author || "?").charAt(0).toUpperCase();
+      const imgTag = cm.avatar
+        ? `<img src="${esc(cm.avatar)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" />`
+        : "";
+      return `<div class="avatar${small ? ' avatar-sm' : ''}"><span>${esc(initial)}</span>${imgTag}</div>`;
+    }
+
+    function renderMedia(cm) {
+      const imgs = Array.isArray(cm.images) ? cm.images : [];
+      const sticker = cm.sticker || "";
+      if (!imgs.length && !sticker) return "";
+
+      let html = `<div class="c-media">`;
+      for (const im of imgs) {
+        const thumb = typeof im === "string" ? im : (im.thumb || im.full || "");
+        const full = typeof im === "string" ? im : (im.full || im.thumb || "");
+        if (thumb) {
+          html += `<img class="c-photo" src="${esc(thumb)}" data-full="${esc(full)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'" />`;
+        }
+      }
+      if (sticker) {
+        html += `<img class="c-sticker" src="${esc(sticker)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'" />`;
+      }
+      html += `</div>`;
+      return html;
+    }
+
+    function bindPhotoClicks(root) {
+      root.querySelectorAll(".c-photo").forEach(img => {
+        img.addEventListener("click", () => {
+          const full = img.dataset.full || img.src;
+          if (full) openLightbox(full);
+        });
+      });
+    }
+
     function renderComment(cm) {
       const wrap = document.createElement("div");
       wrap.className = "comment";
-
-      const initial = (cm.author || "?").charAt(0).toUpperCase();
-      const avatarHtml = cm.avatar
-        ? `<img src="${esc(cm.avatar)}" loading="lazy" onerror="this.remove()" />`
-        : esc(initial);
 
       const creatorBadge = cm.is_author ? `<span class="badge-creator">Автор</span>` : "";
       const replyBtn = cm.reply_count > 0
         ? `<button class="reply-toggle" data-cid="${esc(cm.cid)}" data-cnt="${cm.reply_count}">↳ Ответы (${cm.reply_count})</button>`
         : "";
+      const textHtml = cm.text ? `<div class="c-text">${esc(cm.text)}</div>` : "";
+      const mediaHtml = renderMedia(cm);
 
       wrap.innerHTML = `
-        <div class="avatar">${avatarHtml}</div>
+        ${renderAvatar(cm, false)}
         <div class="c-body">
           <div class="c-head">
             <span class="c-author">${esc(cm.author)}</span>
             ${creatorBadge}
             <span class="c-time">${fmtRelTime(cm.create_time)}</span>
           </div>
-          <div class="c-text">${esc(cm.text)}</div>
+          ${textHtml}
+          ${mediaHtml}
           <div class="c-foot">
             <span class="likes">❤️ ${fmtNum(cm.likes)}</span>
             ${replyBtn}
@@ -436,12 +540,17 @@
         </div>
       `;
 
+      bindPhotoClicks(wrap);
+
       const toggle = wrap.querySelector(".reply-toggle");
       if (toggle) {
         toggle.addEventListener("click", async () => {
           const box = wrap.querySelector(".replies-box");
           if (box.dataset.loaded === "1") {
-            box.style.display = box.style.display === "none" ? "flex" : "none";
+            const willOpen = box.style.display === "none";
+            box.style.display = willOpen ? "flex" : "none";
+            const cnt = box.dataset.count || toggle.dataset.cnt;
+            toggle.textContent = willOpen ? `▴ Скрыть ответы (${cnt})` : `↳ Ответы (${cnt})`;
             return;
           }
           toggle.textContent = "⏳ Загрузка ответов...";
@@ -455,16 +564,22 @@
             }
             box.innerHTML = items.map(rep => `
               <div class="reply-item">
-                <div class="c-head">
-                  <span class="c-author">${esc(rep.author)}</span>
-                  ${rep.is_author ? '<span class="badge-creator">Автор</span>' : ''}
-                  <span class="c-time">${fmtRelTime(rep.create_time)}</span>
+                ${renderAvatar(rep, true)}
+                <div class="c-body">
+                  <div class="c-head">
+                    <span class="c-author">${esc(rep.author)}</span>
+                    ${rep.is_author ? '<span class="badge-creator">Автор</span>' : ''}
+                    <span class="c-time">${fmtRelTime(rep.create_time)}</span>
+                  </div>
+                  ${rep.text ? `<div class="c-text">${esc(rep.text)}</div>` : ''}
+                  ${renderMedia(rep)}
+                  <div class="c-foot"><span class="likes">❤️ ${fmtNum(rep.likes)}</span></div>
                 </div>
-                <div class="c-text">${esc(rep.text)}</div>
-                <div class="c-foot"><span class="likes">❤️ ${fmtNum(rep.likes)}</span></div>
               </div>
             `).join("");
+            bindPhotoClicks(box);
             box.dataset.loaded = "1";
+            box.dataset.count = String(items.length);
             box.style.display = "flex";
             toggle.textContent = `▴ Скрыть ответы (${items.length})`;
           } catch (err) {

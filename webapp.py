@@ -78,20 +78,56 @@ def fetch_tiktok_video_stats(video_id: str, video_url: str = None) -> dict:
         return {"video_id": video_id, "video_url": target_url, "stats": {}}
 
 
+def _extract_first_url(obj) -> str:
+    """Извлекает первый доступный URL из TikTok-объекта с url_list."""
+    if not isinstance(obj, dict):
+        return ""
+    urls = obj.get("url_list") or []
+    return str(urls[0]) if urls else ""
+
+
 def _parse_comment_item(cm: dict) -> dict:
     user = cm.get("user") or {}
-    avatar_thumb = user.get("avatar_thumb") or {}
-    avatar_urls = avatar_thumb.get("url_list") or []
+    avatar_url = (
+        _extract_first_url(user.get("avatar_thumb"))
+        or _extract_first_url(user.get("avatar_medium"))
+        or _extract_first_url(user.get("avatar_larger"))
+    )
+
+    # Картинки, прикреплённые к комментарию (image_list)
+    images = []
+    for img_item in (cm.get("image_list") or []):
+        if not isinstance(img_item, dict):
+            continue
+        origin = _extract_first_url(img_item.get("origin_url"))
+        medium = _extract_first_url(img_item.get("medium_url")) or _extract_first_url(img_item.get("crop_url"))
+        thumb = medium or origin
+        full = origin or medium
+        if thumb:
+            images.append({"thumb": thumb, "full": full})
+
+    # Стикеры и гифки в комментарии (sticker)
+    sticker_url = ""
+    sticker = cm.get("sticker")
+    if isinstance(sticker, dict):
+        sticker_url = (
+            _extract_first_url(sticker.get("animate_url"))
+            or _extract_first_url(sticker.get("static_url"))
+            or _extract_first_url(sticker.get("thumbnail"))
+        )
+
     return {
         "cid": str(cm.get("cid") or ""),
         "author": user.get("nickname") or user.get("unique_id") or "Пользователь",
         "username": user.get("unique_id") or "",
-        "avatar": avatar_urls[0] if avatar_urls else "",
+        "avatar": avatar_url,
         "text": cm.get("text") or "",
+        "images": images,
+        "sticker": sticker_url,
         "likes": int(cm.get("digg_count") or 0),
         "reply_count": int(cm.get("reply_comment_total") or 0),
         "create_time": int(cm.get("create_time") or 0),
-        "is_author": bool(cm.get("is_author_digged") is False and False) or bool(cm.get("label_type") == 1),
+        "is_author": bool(cm.get("label_type") == 1),
     }
 
 
