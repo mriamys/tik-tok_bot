@@ -1,231 +1,198 @@
 import asyncio
-import json
+import hashlib
+import hmac
 import logging
 import os
 import re
 import time
+from collections import defaultdict, deque
+from urllib.parse import parse_qsl
+
 from aiohttp import web
-from curl_cffi import requests as cffi_requests
+
+import config
+import db
+import tiktok
 
 logger = logging.getLogger(__name__)
 
 WEBAPP_HTML_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "webapp.html")
-_STATS_CACHE = {}  # video_id -> (ts, data)
-_CACHE_TTL = 30  # seconds
+RATE_LIMIT_MAX_REQ = 60
+RATE_LIMIT_WINDOW_SEC = 60.0
+
+CSP_HEADER = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline' https://telegram.org; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' https: data:; "
+    "connect-src 'self'; "
+    "frame-ancestors https://web.telegram.org https://*.telegram.org;"
+)
 
 
-def _make_session():
-    return cffi_requests.Session(impersonate="chrome")
-
-
-def fetch_tiktok_video_stats(video_id: str, video_url: str = None) -> dict:
-    """
-    Получить живую статистику и метаданные видео TikTok без кукисов через curl_cffi.
-    Возвращает dict: {video_id, video_url, author, desc, stats: {playCount, diggCount, commentCount, shareCount, collectCount}}.
-    """
-    now = time.time()
-    cached = _STATS_CACHE.get(video_id)
-    if cached and (now - cached[0]) < _CACHE_TTL:
-        return cached[1]
-
-    target_url = video_url or f"https://www.tiktok.com/@_/video/{video_id}"
+def verify_telegram_init_data(init_data: str, bot_token: str, max_age_sec: int = 86400) -> bool:
+    """Проверяет криптографическую подпись Telegram WebApp initData (HMAC-SHA256)."""
+    if not init_data or not bot_token:
+        return False
     try:
-        s = _make_session()
-        resp = s.get(target_url, timeout=15, allow_redirects=True)
-        final_url = str(resp.url) if resp.url else target_url
-        m = re.search(
-            r'<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>',
-            resp.text,
-        )
-        if not m:
-            return {"video_id": video_id, "video_url": final_url, "stats": {}}
+        pairs = dict(parse_qsl(init_data, keep_blank_values=True))
+        received_hash = pairs.pop("hash", None)
+        if not received_hash:
+            return False
 
-        data = json.loads(m.group(1))
-        item = (
-            data.get("__DEFAULT_SCOPE__", {})
-            .get("webapp.video-detail", {})
-            .get("itemInfo", {})
-            .get("itemStruct", {})
-        )
-        raw_stats = item.get("stats") or {}
-        stats = {
-            "playCount": int(raw_stats.get("playCount") or 0),
-            "diggCount": int(raw_stats.get("diggCount") or 0),
-            "commentCount": int(raw_stats.get("commentCount") or 0),
-            "shareCount": int(raw_stats.get("shareCount") or 0),
-            "collectCount": int(raw_stats.get("collectCount") or 0),
-        }
-        author_obj = item.get("author") or {}
-        author = author_obj.get("uniqueId") or author_obj.get("nickname") or "TikTok"
-        desc = item.get("desc") or ""
-        canonical_url = (
-            f"https://www.tiktok.com/@{author_obj.get('uniqueId')}/video/{video_id}"
-            if author_obj.get("uniqueId")
-            else final_url
-        )
+        auth_date = int(pairs.get("auth_date", "0"))
+        if auth_date <= 0 or abs(time.time() - auth_date) > max_age_sec:
+            return False
 
-        result = {
-            "video_id": video_id,
-            "video_url": canonical_url,
-            "author": author,
-            "desc": desc,
-            "stats": stats,
-        }
-        _STATS_CACHE[video_id] = (now, result)
-        return result
-    except Exception as e:
-        logger.error(f"Ошибка получения живой статистики для {video_id}: {e}")
-        return {"video_id": video_id, "video_url": target_url, "stats": {}}
+        data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(pairs.items()))
+        secret_key = hmac.new(b"WebAppData", bot_token.encode("utf-8"), hashlib.sha256).digest()
+        expected_hash = hmac.new(secret_key, data_check_string.encode("utf-8"), hashlib.sha256).hexdigest()
+        return hmac.compare_digest(expected_hash, received_hash)
+    except Exception:
+        return False
 
 
-def _extract_first_url(obj) -> str:
-    """Извлекает первый доступный URL из TikTok-объекта с url_list."""
-    if not isinstance(obj, dict):
-        return ""
-    urls = obj.get("url_list") or []
-    return str(urls[0]) if urls else ""
-
-
-def _parse_comment_item(cm: dict) -> dict:
-    user = cm.get("user") or {}
-    avatar_url = (
-        _extract_first_url(user.get("avatar_thumb"))
-        or _extract_first_url(user.get("avatar_medium"))
-        or _extract_first_url(user.get("avatar_larger"))
-    )
-
-    # Картинки, прикреплённые к комментарию (image_list)
-    images = []
-    for img_item in (cm.get("image_list") or []):
-        if not isinstance(img_item, dict):
-            continue
-        origin = _extract_first_url(img_item.get("origin_url"))
-        medium = _extract_first_url(img_item.get("medium_url")) or _extract_first_url(img_item.get("crop_url"))
-        thumb = medium or origin
-        full = origin or medium
-        if thumb:
-            images.append({"thumb": thumb, "full": full})
-
-    # Стикеры и гифки в комментарии (sticker)
-    sticker_url = ""
-    sticker = cm.get("sticker")
-    if isinstance(sticker, dict):
-        sticker_url = (
-            _extract_first_url(sticker.get("animate_url"))
-            or _extract_first_url(sticker.get("static_url"))
-            or _extract_first_url(sticker.get("thumbnail"))
-        )
-
-    return {
-        "cid": str(cm.get("cid") or ""),
-        "author": user.get("nickname") or user.get("unique_id") or "Пользователь",
-        "username": user.get("unique_id") or "",
-        "avatar": avatar_url,
-        "text": cm.get("text") or "",
-        "images": images,
-        "sticker": sticker_url,
-        "likes": int(cm.get("digg_count") or 0),
-        "reply_count": int(cm.get("reply_comment_total") or 0),
-        "create_time": int(cm.get("create_time") or 0),
-        "is_author": bool(cm.get("label_type") == 1),
-    }
-
-
-def fetch_tiktok_comments(video_id: str, cursor: int = 0, count: int = 20) -> dict:
-    """Получить комментарии TikTok по aweme_id."""
+def _parse_non_negative_int(raw: str, default: int, max_val: int = 100000) -> int | None:
+    if raw is None or raw == "":
+        return default
     try:
-        s = _make_session()
-        api_url = (
-            f"https://www.tiktok.com/api/comment/list/"
-            f"?aid=1988&aweme_id={video_id}&count={count}&cursor={cursor}"
-        )
-        headers = {"Referer": f"https://www.tiktok.com/@_/video/{video_id}"}
-        resp = s.get(api_url, headers=headers, timeout=15)
-        data = resp.json()
-        raw_comments = data.get("comments") or []
-        comments = [_parse_comment_item(c) for c in raw_comments]
-        return {
-            "comments": comments,
-            "total": data.get("total"),
-            "cursor": int(data.get("cursor") or (cursor + len(comments))),
-            "has_more": bool(data.get("has_more")),
-        }
-    except Exception as e:
-        logger.error(f"Ошибка загрузки комментариев для {video_id}: {e}")
-        return {"comments": [], "total": 0, "cursor": cursor, "has_more": False}
+        val = int(raw)
+    except (ValueError, TypeError):
+        return None
+    if val < 0:
+        return None
+    return min(val, max_val)
 
 
-def fetch_tiktok_replies(video_id: str, comment_id: str, cursor: int = 0, count: int = 10) -> dict:
-    """Получить ответы на конкретный комментарий TikTok."""
-    try:
-        s = _make_session()
-        api_url = (
-            f"https://www.tiktok.com/api/comment/list/reply/"
-            f"?aid=1988&item_id={video_id}&comment_id={comment_id}&count={count}&cursor={cursor}"
-        )
-        headers = {"Referer": f"https://www.tiktok.com/@_/video/{video_id}"}
-        resp = s.get(api_url, headers=headers, timeout=15)
-        data = resp.json()
-        raw_replies = data.get("comments") or []
-        replies = [_parse_comment_item(c) for c in raw_replies]
-        return {
-            "replies": replies,
-            "cursor": int(data.get("cursor") or (cursor + len(replies))),
-            "has_more": bool(data.get("has_more")),
-        }
-    except Exception as e:
-        logger.error(f"Ошибка загрузки ответов на комментарий {comment_id}: {e}")
-        return {"replies": [], "cursor": cursor, "has_more": False}
+def create_webapp(
+    get_video_url_cb=None,
+    on_stats_fetched_cb=None,
+    is_known_video_cb=None,
+    bot_token: str = None,
+    require_init_data: bool = True,
+    spawn_task_cb=None,
+) -> web.Application:
+    """Создаёт защищённое aiohttp-приложение для Telegram Mini App."""
+    token_for_hmac = bot_token if bot_token is not None else config.BOT_TOKEN
+    known_checker = is_known_video_cb or db.is_known_video
 
+    # Читаем HTML один раз при старте (без блокирующего I/O на каждый запрос)
+    cached_html = ""
+    if os.path.exists(WEBAPP_HTML_PATH):
+        with open(WEBAPP_HTML_PATH, "r", encoding="utf-8") as f:
+            cached_html = f.read()
 
-def create_webapp(get_video_url_cb=None, on_stats_fetched_cb=None) -> web.Application:
-    """Создаёт aiohttp-приложение для Telegram Mini App."""
-    app = web.Application()
+    # In-memory per-IP rate limiter
+    ip_hits: dict[str, deque] = defaultdict(deque)
+
+    @web.middleware
+    async def security_middleware(request: web.Request, handler):
+        if request.path.startswith("/api/"):
+            # 1. Rate-limit per IP
+            client_ip = (
+                request.headers.get("CF-Connecting-IP")
+                or request.headers.get("X-Real-IP")
+                or request.remote
+                or "unknown"
+            )
+            now = time.monotonic()
+            q = ip_hits[client_ip]
+            while q and now - q[0] > RATE_LIMIT_WINDOW_SEC:
+                q.popleft()
+            if len(q) >= RATE_LIMIT_MAX_REQ:
+                return web.json_response({"error": "Слишком много запросов. Подождите немного."}, status=429)
+            q.append(now)
+
+            # 2. Проверка подписи Telegram WebApp initData
+            if require_init_data:
+                init_data = request.headers.get("X-Telegram-Init-Data", "")
+                if not verify_telegram_init_data(init_data, token_for_hmac):
+                    return web.json_response(
+                        {"error": "Откройте окно через кнопку под видео в Telegram."},
+                        status=401,
+                    )
+
+        resp = await handler(request)
+        if request.path == "/":
+            resp.headers["Content-Security-Policy"] = CSP_HEADER
+            resp.headers["X-Content-Type-Options"] = "nosniff"
+        return resp
+
+    app = web.Application(middlewares=[security_middleware])
 
     async def index_handler(request: web.Request):
-        if os.path.exists(WEBAPP_HTML_PATH):
-            with open(WEBAPP_HTML_PATH, "r", encoding="utf-8") as f:
-                return web.Response(text=f.read(), content_type="text/html")
+        if cached_html:
+            return web.Response(text=cached_html, content_type="text/html")
         return web.Response(text="webapp.html not found", status=404)
 
     async def health_handler(request: web.Request):
         return web.json_response({"ok": True})
 
-    async def video_stats_handler(request: web.Request):
-        video_id = re.sub(r"[^0-9]", "", request.match_info.get("video_id", ""))
+    async def _check_known_video(video_id: str):
         if not video_id:
             return web.json_response({"error": "invalid video_id"}, status=400)
+        if known_checker:
+            known = await asyncio.to_thread(known_checker, video_id)
+            if not known:
+                return web.json_response({"error": "Видео не найдено в базе бота"}, status=404)
+        return None
 
-        stored_url = None
-        if get_video_url_cb:
-            stored_url = await asyncio.to_thread(get_video_url_cb, video_id)
+    async def video_stats_handler(request: web.Request):
+        video_id = re.sub(r"[^0-9]", "", request.match_info.get("video_id", ""))
+        err_resp = await _check_known_video(video_id)
+        if err_resp:
+            return err_resp
 
-        data = await asyncio.to_thread(fetch_tiktok_video_stats, video_id, stored_url)
+        force = request.query.get("force") == "1"
+        stored_url = await asyncio.to_thread(get_video_url_cb, video_id) if get_video_url_cb else None
+        data, from_cache = await asyncio.to_thread(tiktok.fetch_tiktok_video_stats, video_id, stored_url, force)
 
-        # Синхронизируем кнопку под постом в канале свежими цифрами в фоне
-        if on_stats_fetched_cb and data.get("stats"):
-            asyncio.create_task(on_stats_fetched_cb(video_id, data["stats"]))
+        if data.get("error"):
+            return web.json_response(data, status=502)
+
+        # Синхронизируем кнопку в канале только при свежем запросе (не на cache hit)
+        if not from_cache and on_stats_fetched_cb and data.get("stats"):
+            coro = on_stats_fetched_cb(video_id, data["stats"])
+            if spawn_task_cb:
+                spawn_task_cb(coro)
+            else:
+                asyncio.create_task(coro)
 
         return web.json_response(data)
 
     async def comments_handler(request: web.Request):
         video_id = re.sub(r"[^0-9]", "", request.match_info.get("video_id", ""))
-        if not video_id:
-            return web.json_response({"error": "invalid video_id"}, status=400)
-        cursor = int(request.query.get("cursor", "0") or 0)
-        count = min(50, max(1, int(request.query.get("count", "20") or 20)))
-        data = await asyncio.to_thread(fetch_tiktok_comments, video_id, cursor, count)
-        return web.json_response(data)
+        err_resp = await _check_known_video(video_id)
+        if err_resp:
+            return err_resp
+
+        cursor = _parse_non_negative_int(request.query.get("cursor"), default=0)
+        count = _parse_non_negative_int(request.query.get("count"), default=20, max_val=50)
+        if cursor is None or count is None or count < 1:
+            return web.json_response({"error": "invalid cursor or count"}, status=400)
+
+        force = request.query.get("force") == "1"
+        data = await asyncio.to_thread(tiktok.fetch_tiktok_comments, video_id, cursor, count, force)
+        status = 502 if data.get("error") else 200
+        return web.json_response(data, status=status)
 
     async def replies_handler(request: web.Request):
         video_id = re.sub(r"[^0-9]", "", request.match_info.get("video_id", ""))
         comment_id = re.sub(r"[^0-9]", "", request.match_info.get("comment_id", ""))
-        if not video_id or not comment_id:
-            return web.json_response({"error": "invalid params"}, status=400)
-        cursor = int(request.query.get("cursor", "0") or 0)
-        count = min(30, max(1, int(request.query.get("count", "10") or 10)))
-        data = await asyncio.to_thread(fetch_tiktok_replies, video_id, comment_id, cursor, count)
-        return web.json_response(data)
+        err_resp = await _check_known_video(video_id)
+        if err_resp:
+            return err_resp
+        if not comment_id:
+            return web.json_response({"error": "invalid comment_id"}, status=400)
+
+        cursor = _parse_non_negative_int(request.query.get("cursor"), default=0)
+        count = _parse_non_negative_int(request.query.get("count"), default=10, max_val=30)
+        if cursor is None or count is None or count < 1:
+            return web.json_response({"error": "invalid cursor or count"}, status=400)
+
+        data = await asyncio.to_thread(tiktok.fetch_tiktok_replies, video_id, comment_id, cursor, count)
+        status = 502 if data.get("error") else 200
+        return web.json_response(data, status=status)
 
     app.router.add_get("/", index_handler)
     app.router.add_get("/health", health_handler)
@@ -235,9 +202,17 @@ def create_webapp(get_video_url_cb=None, on_stats_fetched_cb=None) -> web.Applic
     return app
 
 
-async def start_webapp_server(port: int = 8095, get_video_url_cb=None, on_stats_fetched_cb=None):
-    """Запускает встроенный веб-сервер Mini App в текущем asyncio loop."""
-    app = create_webapp(get_video_url_cb=get_video_url_cb, on_stats_fetched_cb=on_stats_fetched_cb)
+async def start_webapp_server(
+    port: int = 8095,
+    get_video_url_cb=None,
+    on_stats_fetched_cb=None,
+    spawn_task_cb=None,
+):
+    app = create_webapp(
+        get_video_url_cb=get_video_url_cb,
+        on_stats_fetched_cb=on_stats_fetched_cb,
+        spawn_task_cb=spawn_task_cb,
+    )
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", port)

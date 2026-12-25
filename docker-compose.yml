@@ -3,17 +3,25 @@ services:
     build: .
     container_name: tiktok-bot
     restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    mem_limit: 1g
+    cpus: 1.5
     env_file: .env
     environment:
       - TZ=Europe/Kyiv
+      - DATA_DIR=/app/data
+      - TMP_DIR=/tmp/tiktok_jobs
     ports:
-      - "127.0.0.1:8095:8095"
+      - "127.0.0.1:${WEBAPP_PORT:-8095}:8095"
     volumes:
-      - .:/app
-    deploy:
-      resources:
-        reservations:
-          memory: 20M
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8095/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     networks:
       - bots-net
 

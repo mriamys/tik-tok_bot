@@ -27,34 +27,40 @@
   - Downloads videos via `yt-dlp` (`--impersonate chrome`, plus optional `tiktok_cookies.txt` if present).
   - Falls back to parsing TikTok photo carousels (photomode) and sending up to 10 images as a Telegram media group.
 - **FFmpeg & FFprobe Pipeline**:
-  - Remuxes MP4 streams with `-c:v copy -c:a copy -movflags +faststart` (falling back to `libx264` CRF 17 when copy fails), probes exact width/height via `ffprobe`, and generates a 320px JPEG thumbnail for proper Telegram streaming.
-  - Automatically compresses videos exceeding `49 MB` down to ~`45 MB` to stay within the Telegram Bot API file-size limit.
-- **SQLite State & Error Resilience**:
-  - Tracks monitored accounts, sent posts, and retryable failed downloads (skipped after 3 failures) in `videos.db`.
-  - Alerts `ADMIN_ID` if a tracked TikTok account fails 10 consecutive checks.
-- **Daily Database Backup**:
-  - Sends `videos.db` to `ADMIN_ID` every day at `05:00` and writes rotating logs to `bot.log`.
+  - Prefers native H.264 `<48 MB` streams via `yt-dlp`, remuxes MP4 streams with `-c:v copy -c:a copy -movflags +faststart` (falling back to `libx264` CRF 20 when copy fails), probes exact width/height via `ffprobe`, and generates a 320px JPEG thumbnail for proper Telegram streaming.
+  - Automatically compresses videos exceeding `49 MB` down to ~`44 MB` (`-preset veryfast`, non-blocking) with post-compression size verification.
+- **Telegram Mini App & Live Post Stats**:
+  - Attaches an inline button (`👁 Views • ❤️ Likes • 💬 Comments`) under every published video/photo opening a native Telegram Mini App (`webapp.py` + `webapp.html`) over the channel with live stats, TikTok comments, replies pagination, comment images (with lightbox), and GIFs/stickers.
+  - Automatically refreshes stats buttons on recent posts (48h decay schedule) and syncs buttons on Mini App open.
+  - Secured with Telegram `initData` HMAC-SHA256 verification, known-video allowlisting, CSP headers, and per-IP rate limiting.
+- **SQLite WAL State & Error Resilience**:
+  - Tracks monitored accounts, sent posts, channel post IDs, and failed downloads in SQLite (`WAL` mode + `busy_timeout`).
+  - Sends repeated alerts to `ADMIN_ID` every `FAIL_REPEAT_HOURS` (default 24h) for failing accounts with inline quick-action buttons (Delete / Rescan / Mute 7 days).
+- **Atomic Daily Database Backup**:
+  - Runs SQLite's online `conn.backup()` + gzip compression and sends `videos_YYYY-MM-DD.db.gz` to `ADMIN_ID` every day at `05:00`.
 
 ## Commands & Usage
 
-All management commands and buttons are restricted to `ADMIN_ID`:
+All management commands, callbacks, and inline queries are restricted to `ADMIN_ID` via a global `aiogram` router filter:
 
 | Command / Button | Description |
 | --- | --- |
-| `/start` | Display the admin reply keyboard and paginated list of tracked accounts |
-| `/manage` / `📋 Список` | Browse tracked TikTok accounts with pagination and avatar-confirmed deletion |
-| `➕ Добавить ссылку` | Prompt to send a `https://www.tiktok.com/@username` URL and immediately run a full scan |
-| `📊 Статистика` | Show total tracked accounts and total sent publications |
+| `/start` | Display styled admin reply keyboard and filtered account list |
+| `/list` / `/manage` / `📋 Аккаунты` | Browse accounts with filters (`All` / `🔴 Problems` / `⏳ Scanning`) and rich account cards |
+| `/problems` / `🔴 Проблемные` | Filter directly to failing accounts with error reasons and quick actions |
+| `/search` / `🔍 Поиск` | Search accounts by partial username in chat or via Inline Mode |
+| `➕ Добавить` | Add a `https://www.tiktok.com/@username` URL and immediately run a full scan |
+| `/stats` / `📊 Статистика` | Show healthy/scanning/problem account counts, sent posts, and failed videos |
 | `/rescan` / `🔄 Перепроверить всё` | Reset `full_scraped` flags so all accounts undergo a full rescan |
 
 ## Tech Stack
 
 - **Language**: Python 3.11+
-- **Bot Framework**: `aiogram` 3.x
-- **Downloading & Scraping**: `yt-dlp`, `curl_cffi`, `requests`, `beautifulsoup4`
+- **Bot & Mini App**: `aiogram` 3.x, `aiohttp`
+- **Downloading & Scraping**: `yt-dlp`, `curl_cffi`
 - **Media Processing**: `ffmpeg`, `ffprobe`
-- **Database & Config**: `sqlite3`, `python-dotenv`, `RotatingFileHandler`
-- **Deployment**: Docker & Docker Compose
+- **Database & Config**: `sqlite3` (WAL), `python-dotenv`, `RotatingFileHandler`
+- **Deployment**: Non-root Docker, Docker Compose, GitHub Actions CI/CD
 
 ## Setup & Deployment
 
@@ -66,17 +72,28 @@ Copy `.env.example` to `.env` and fill in your values:
 BOT_TOKEN=your_bot_token_here
 CHANNEL_ID=-100123456789
 ADMIN_ID=123456789
+BOT_USERNAME=your_bot_username
+MINIAPP_SHORT_NAME=comments
+WEBAPP_PORT=8095
 CHECK_INTERVAL=1800
 DELAY_BETWEEN_UPLOADS=20
+FAIL_ALERT_THRESHOLD=10
+FAIL_REPEAT_HOURS=24
 ```
 
-- `BOT_TOKEN` — Telegram bot token (the bot must be an administrator in `CHANNEL_ID`)
-- `CHANNEL_ID` — Target Telegram channel ID
-- `ADMIN_ID` — Telegram user ID allowed to manage accounts and receive backups/alerts
+- `BOT_TOKEN` — Telegram bot token (required; bot must be an admin in `CHANNEL_ID`)
+- `CHANNEL_ID` — Target Telegram channel ID (required)
+- `ADMIN_ID` — Telegram user ID allowed to manage accounts and receive backups/alerts (required)
+- `BOT_USERNAME` — Bot username for Mini App direct links (auto-detected if omitted)
+- `MINIAPP_SHORT_NAME` — Short name registered via `@BotFather` `/newapp` (default `comments`)
+- `WEBAPP_PORT` — Internal/host port for the Mini App web server (default `8095`)
 - `CHECK_INTERVAL` — Polling interval in seconds (default `1800`)
 - `DELAY_BETWEEN_UPLOADS` — Delay between consecutive channel posts in seconds (default `20`)
+- `FAIL_ALERT_THRESHOLD` — Consecutive failures before alerting admin (default `10`)
+- `FAIL_REPEAT_HOURS` — Hours between repeated alerts for failing accounts (default `24`)
+- `DATA_DIR` / `TMP_DIR` — Optional paths for persistent DB/logs and isolated per-job media scratch space (set automatically in `docker-compose.yml`)
 
-> **Note**: Optionally place a Netscape-format `tiktok_cookies.txt` file in the project root if TikTok restricts unauthenticated scraping.
+> **Note**: Optionally place a Netscape-format `tiktok_cookies.txt` file in `./data/` if TikTok restricts unauthenticated scraping.
 
 ### 2. Run with Docker Compose
 
@@ -101,14 +118,23 @@ python main.py
 
 ```text
 tik-tok_bot/
-├── main.py              # Bot handlers, TikTok scraper, FFmpeg pipeline, SQLite & scheduler
-├── requirements.txt     # Python dependencies
-├── .env.example         # Example environment configuration
-├── Dockerfile           # Container image (Python 3.11 slim + ffmpeg)
-├── docker-compose.yml   # Docker Compose service configuration
-├── start.sh             # Optional bash restart loop script
-├── LICENSE              # Apache License 2.0
-└── NOTICE               # Attribution notice
+├── main.py                      # Entrypoint, lifecycle wiring & graceful shutdown
+├── config.py                    # Env validation, paths & rotating log setup
+├── db.py                        # SQLite WAL repository, indexes & atomic gzip backup
+├── tiktok.py                    # Unified curl_cffi + yt-dlp client & bounded TTL cache
+├── media.py                     # FFmpeg/FFprobe pipeline & isolated temp job dirs
+├── worker.py                    # Background loops, upload lock & live stats updater
+├── handlers.py                  # Admin Router (global ADMIN_ID filter) & typed callbacks
+├── webapp.py                    # Secured aiohttp Mini App API (initData HMAC + rate-limit)
+├── webapp.html                  # Telegram Mini App UI (stats, comments, replies, lightbox)
+├── requirements.txt             # Python dependencies
+├── .env.example                 # Example environment configuration
+├── .dockerignore                # Docker build context exclusions
+├── Dockerfile                   # Non-root container image (Python 3.11 slim + ffmpeg)
+├── docker-compose.yml           # Compose service with ./data volume, limits & healthcheck
+├── .github/workflows/deploy.yml # CI syntax check + SSH deploy + health verification
+├── LICENSE                      # Apache License 2.0
+└── NOTICE                       # Attribution notice
 ```
 
 ## License & Attribution

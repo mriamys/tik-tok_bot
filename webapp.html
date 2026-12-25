@@ -46,12 +46,7 @@
       margin-bottom: 10px;
     }
 
-    .author-info {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      min-width: 0;
-    }
+    .author-info { display: flex; align-items: center; gap: 8px; min-width: 0; }
 
     .author-name {
       font-weight: 700;
@@ -61,11 +56,7 @@
       text-overflow: ellipsis;
     }
 
-    .top-actions {
-      display: flex;
-      gap: 8px;
-      flex-shrink: 0;
-    }
+    .top-actions { display: flex; gap: 8px; flex-shrink: 0; }
 
     .icon-btn {
       background: var(--sec-bg);
@@ -81,7 +72,6 @@
       align-items: center;
       gap: 4px;
     }
-
     .icon-btn:active { opacity: 0.7; }
 
     .stats-grid {
@@ -97,18 +87,8 @@
       text-align: center;
     }
 
-    .stat-val {
-      font-size: 13px;
-      font-weight: 700;
-      display: block;
-    }
-
-    .stat-lbl {
-      font-size: 10px;
-      color: var(--hint);
-      display: block;
-      margin-top: 1px;
-    }
+    .stat-val { font-size: 13px; font-weight: 700; display: block; }
+    .stat-lbl { font-size: 10px; color: var(--hint); display: block; margin-top: 1px; }
 
     .desc-box {
       padding: 10px 14px 4px;
@@ -163,11 +143,7 @@
       position: relative;
     }
 
-    .avatar.avatar-sm {
-      width: 28px;
-      height: 28px;
-      font-size: 11px;
-    }
+    .avatar.avatar-sm { width: 28px; height: 28px; font-size: 11px; }
 
     .avatar img {
       position: absolute;
@@ -178,12 +154,31 @@
       display: block;
     }
 
-    .c-media {
+    .c-body { flex: 1; min-width: 0; }
+
+    .c-head {
       display: flex;
-      flex-wrap: wrap;
+      align-items: center;
       gap: 6px;
-      margin: 4px 0 6px;
+      flex-wrap: wrap;
+      margin-bottom: 3px;
     }
+
+    .c-author { font-weight: 600; font-size: 13px; color: var(--text); }
+
+    .badge-creator {
+      background: rgba(254, 44, 85, 0.18);
+      color: var(--pink);
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 6px;
+    }
+
+    .c-time { font-size: 11px; color: var(--hint); }
+    .c-text { font-size: 14px; word-wrap: break-word; white-space: pre-wrap; margin-bottom: 6px; }
+
+    .c-media { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
 
     .c-photo {
       max-width: 200px;
@@ -203,68 +198,6 @@
       display: block;
     }
 
-    .lightbox {
-      position: fixed;
-      inset: 0;
-      z-index: 100;
-      background: rgba(0, 0, 0, 0.88);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      padding: 16px;
-    }
-
-    .lightbox.open {
-      display: flex;
-    }
-
-    .lightbox img {
-      max-width: 100%;
-      max-height: 90vh;
-      border-radius: 12px;
-      object-fit: contain;
-    }
-
-    .c-body {
-      flex: 1;
-      min-width: 0;
-    }
-
-    .c-head {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex-wrap: wrap;
-      margin-bottom: 3px;
-    }
-
-    .c-author {
-      font-weight: 600;
-      font-size: 13px;
-      color: var(--text);
-    }
-
-    .badge-creator {
-      background: rgba(254, 44, 85, 0.18);
-      color: var(--pink);
-      font-size: 10px;
-      font-weight: 700;
-      padding: 1px 6px;
-      border-radius: 6px;
-    }
-
-    .c-time {
-      font-size: 11px;
-      color: var(--hint);
-    }
-
-    .c-text {
-      font-size: 14px;
-      word-wrap: break-word;
-      white-space: pre-wrap;
-      margin-bottom: 6px;
-    }
-
     .c-foot {
       display: flex;
       align-items: center;
@@ -273,14 +206,9 @@
       color: var(--hint);
     }
 
-    .likes {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      font-weight: 600;
-    }
+    .likes { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
 
-    .reply-toggle {
+    .reply-toggle, .reply-more-btn {
       color: var(--link);
       background: none;
       border: none;
@@ -288,6 +216,7 @@
       font-weight: 600;
       cursor: pointer;
       padding: 2px 0;
+      text-align: left;
     }
 
     .replies-box {
@@ -306,10 +235,7 @@
       align-items: flex-start;
     }
 
-    .load-more-wrap {
-      padding: 14px 12px 6px;
-      text-align: center;
-    }
+    .load-more-wrap { padding: 14px 12px 6px; text-align: center; }
 
     .btn-primary {
       width: 100%;
@@ -322,7 +248,6 @@
       font-weight: 600;
       cursor: pointer;
     }
-
     .btn-primary:disabled { opacity: 0.55; }
 
     .state-box {
@@ -341,6 +266,19 @@
       animation: spin 0.75s linear infinite;
       margin: 0 auto 12px;
     }
+
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(0, 0, 0, 0.88);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox img { max-width: 100%; max-height: 90vh; border-radius: 12px; object-fit: contain; }
 
     @keyframes spin { to { transform: rotate(360deg); } }
   </style>
@@ -394,6 +332,12 @@
       tg.expand();
     }
 
+    function apiHeaders() {
+      return {
+        "X-Telegram-Init-Data": (tg && tg.initData) ? tg.initData : ""
+      };
+    }
+
     function getVideoId() {
       const params = new URLSearchParams(window.location.search);
       let raw = params.get("v") || params.get("tgWebAppStartParam") || "";
@@ -419,14 +363,92 @@
       if (diff < 3600) return Math.floor(diff / 60) + " мин.";
       if (diff < 86400) return Math.floor(diff / 3600) + " ч.";
       if (diff < 2592000) return Math.floor(diff / 86400) + " дн.";
-      const d = new Date(Number(ts) * 1000);
-      return d.toLocaleDateString("ru-RU");
+      return new Date(Number(ts) * 1000).toLocaleDateString("ru-RU");
     }
 
     function esc(s) {
-      const el = document.createElement("div");
-      el.textContent = s || "";
-      return el.innerHTML;
+      return String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function isSafeHttpsUrl(u) {
+      if (!u || typeof u !== "string") return false;
+      try {
+        const parsed = new URL(u);
+        return parsed.protocol === "https:";
+      } catch {
+        return false;
+      }
+    }
+
+    function openLightbox(url) {
+      if (!isSafeHttpsUrl(url)) return;
+      const lb = document.getElementById("lightbox");
+      const img = document.getElementById("lightboxImg");
+      img.src = url;
+      lb.classList.add("open");
+    }
+
+    function renderAvatar(cm, small = false) {
+      const initial = (cm.author || "?").charAt(0).toUpperCase();
+      const imgTag = isSafeHttpsUrl(cm.avatar)
+        ? `<img src="${esc(cm.avatar)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" />`
+        : "";
+      return `<div class="avatar${small ? ' avatar-sm' : ''}"><span>${esc(initial)}</span>${imgTag}</div>`;
+    }
+
+    function renderMedia(cm) {
+      const imgs = Array.isArray(cm.images) ? cm.images : [];
+      const sticker = isSafeHttpsUrl(cm.sticker) ? cm.sticker : "";
+      if (!imgs.length && !sticker) return "";
+
+      let out = `<div class="c-media">`;
+      for (const im of imgs) {
+        const thumb = typeof im === "string" ? im : (im.thumb || im.full || "");
+        const full = typeof im === "string" ? im : (im.full || im.thumb || "");
+        if (isSafeHttpsUrl(thumb)) {
+          const safeFull = isSafeHttpsUrl(full) ? full : thumb;
+          out += `<img class="c-photo" src="${esc(thumb)}" data-full="${esc(safeFull)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'" />`;
+        }
+      }
+      if (sticker) {
+        out += `<img class="c-sticker" src="${esc(sticker)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'" />`;
+      }
+      out += `</div>`;
+      return out;
+    }
+
+    function bindPhotoClicks(root) {
+      root.querySelectorAll(".c-photo").forEach(img => {
+        if (img.dataset.bound === "1") return;
+        img.dataset.bound = "1";
+        img.addEventListener("click", () => {
+          const full = img.dataset.full || img.src;
+          if (full) openLightbox(full);
+        });
+      });
+    }
+
+    function renderReplyHtml(rep) {
+      return `
+        <div class="reply-item">
+          ${renderAvatar(rep, true)}
+          <div class="c-body">
+            <div class="c-head">
+              <span class="c-author">${esc(rep.author)}</span>
+              ${rep.is_author ? '<span class="badge-creator">Автор</span>' : ''}
+              <span class="c-time">${fmtRelTime(rep.create_time)}</span>
+            </div>
+            ${rep.text ? `<div class="c-text">${esc(rep.text)}</div>` : ''}
+            ${renderMedia(rep)}
+            <div class="c-foot"><span class="likes">❤️ ${fmtNum(rep.likes)}</span></div>
+          </div>
+        </div>
+      `;
     }
 
     const videoId = getVideoId();
@@ -434,14 +456,17 @@
     let hasMore = false;
     let loadingMore = false;
 
-    async function loadStats() {
+    async function loadStats(force = false) {
       try {
-        const res = await fetch(`/api/video/${videoId}`);
+        const url = `/api/video/${videoId}${force ? "?force=1" : ""}`;
+        const res = await fetch(url, { headers: apiHeaders() });
         const data = await res.json();
+        if (!res.ok) return;
+
         if (data.author) {
           document.getElementById("authorName").textContent = "@" + data.author;
         }
-        if (data.video_url) {
+        if (isSafeHttpsUrl(data.video_url)) {
           const link = document.getElementById("openTikTok");
           link.href = data.video_url;
           link.onclick = (e) => {
@@ -467,57 +492,14 @@
       }
     }
 
-    function openLightbox(url) {
-      const lb = document.getElementById("lightbox");
-      const img = document.getElementById("lightboxImg");
-      img.src = url;
-      lb.classList.add("open");
-    }
-
-    function renderAvatar(cm, small = false) {
-      const initial = (cm.author || "?").charAt(0).toUpperCase();
-      const imgTag = cm.avatar
-        ? `<img src="${esc(cm.avatar)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" />`
-        : "";
-      return `<div class="avatar${small ? ' avatar-sm' : ''}"><span>${esc(initial)}</span>${imgTag}</div>`;
-    }
-
-    function renderMedia(cm) {
-      const imgs = Array.isArray(cm.images) ? cm.images : [];
-      const sticker = cm.sticker || "";
-      if (!imgs.length && !sticker) return "";
-
-      let html = `<div class="c-media">`;
-      for (const im of imgs) {
-        const thumb = typeof im === "string" ? im : (im.thumb || im.full || "");
-        const full = typeof im === "string" ? im : (im.full || im.thumb || "");
-        if (thumb) {
-          html += `<img class="c-photo" src="${esc(thumb)}" data-full="${esc(full)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'" />`;
-        }
-      }
-      if (sticker) {
-        html += `<img class="c-sticker" src="${esc(sticker)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'" />`;
-      }
-      html += `</div>`;
-      return html;
-    }
-
-    function bindPhotoClicks(root) {
-      root.querySelectorAll(".c-photo").forEach(img => {
-        img.addEventListener("click", () => {
-          const full = img.dataset.full || img.src;
-          if (full) openLightbox(full);
-        });
-      });
-    }
-
     function renderComment(cm) {
       const wrap = document.createElement("div");
       wrap.className = "comment";
 
+      const replyTotal = Number(cm.reply_count) || 0;
       const creatorBadge = cm.is_author ? `<span class="badge-creator">Автор</span>` : "";
-      const replyBtn = cm.reply_count > 0
-        ? `<button class="reply-toggle" data-cid="${esc(cm.cid)}" data-cnt="${cm.reply_count}">↳ Ответы (${cm.reply_count})</button>`
+      const replyBtn = replyTotal > 0
+        ? `<button class="reply-toggle" data-cid="${esc(cm.cid)}" data-cnt="${replyTotal}">↳ Ответы (${replyTotal})</button>`
         : "";
       const textHtml = cm.text ? `<div class="c-text">${esc(cm.text)}</div>` : "";
       const mediaHtml = renderMedia(cm);
@@ -544,55 +526,77 @@
 
       const toggle = wrap.querySelector(".reply-toggle");
       if (toggle) {
-        toggle.addEventListener("click", async () => {
+        let replyCursor = 0;
+        let replyHasMore = false;
+        let replyLoading = false;
+
+        async function fetchMoreReplies(box, moreBtn) {
+          if (replyLoading) return;
+          replyLoading = true;
+          if (moreBtn) moreBtn.textContent = "⏳ Загрузка...";
+          try {
+            const r = await fetch(`/api/replies/${videoId}/${encodeURIComponent(cm.cid)}?cursor=${replyCursor}&count=10`, {
+              headers: apiHeaders()
+            });
+            const rd = await r.json();
+            if (!r.ok || rd.error) {
+              if (moreBtn) moreBtn.textContent = "⚠️ Ошибка загрузки";
+              else toggle.textContent = "⚠️ Ошибка загрузки";
+              return;
+            }
+            const items = rd.replies || [];
+            if (moreBtn) moreBtn.remove();
+
+            if (!items.length && replyCursor === 0) {
+              toggle.textContent = "Нет ответов";
+              return;
+            }
+            const frag = document.createElement("div");
+            frag.innerHTML = items.map(renderReplyHtml).join("");
+            while (frag.firstElementChild) {
+              box.appendChild(frag.firstElementChild);
+            }
+            bindPhotoClicks(box);
+
+            replyCursor = rd.cursor || (replyCursor + items.length);
+            replyHasMore = Boolean(rd.has_more);
+            if (replyHasMore) {
+              const btn = document.createElement("button");
+              btn.className = "reply-more-btn";
+              btn.textContent = "↳ Показать ещё ответы";
+              btn.addEventListener("click", () => fetchMoreReplies(box, btn));
+              box.appendChild(btn);
+            }
+
+            box.dataset.loaded = "1";
+            box.style.display = "flex";
+            toggle.textContent = `▴ Скрыть ответы (${replyTotal})`;
+          } catch (err) {
+            toggle.textContent = "⚠️ Ошибка загрузки";
+          } finally {
+            replyLoading = false;
+          }
+        }
+
+        toggle.addEventListener("click", () => {
           const box = wrap.querySelector(".replies-box");
           if (box.dataset.loaded === "1") {
             const willOpen = box.style.display === "none";
             box.style.display = willOpen ? "flex" : "none";
-            const cnt = box.dataset.count || toggle.dataset.cnt;
-            toggle.textContent = willOpen ? `▴ Скрыть ответы (${cnt})` : `↳ Ответы (${cnt})`;
+            toggle.textContent = willOpen ? `▴ Скрыть ответы (${replyTotal})` : `↳ Ответы (${replyTotal})`;
             return;
           }
+          if (replyLoading) return;
           toggle.textContent = "⏳ Загрузка ответов...";
-          try {
-            const r = await fetch(`/api/replies/${videoId}/${cm.cid}?count=10`);
-            const rd = await r.json();
-            const items = rd.replies || [];
-            if (!items.length) {
-              toggle.textContent = "Нет ответов";
-              return;
-            }
-            box.innerHTML = items.map(rep => `
-              <div class="reply-item">
-                ${renderAvatar(rep, true)}
-                <div class="c-body">
-                  <div class="c-head">
-                    <span class="c-author">${esc(rep.author)}</span>
-                    ${rep.is_author ? '<span class="badge-creator">Автор</span>' : ''}
-                    <span class="c-time">${fmtRelTime(rep.create_time)}</span>
-                  </div>
-                  ${rep.text ? `<div class="c-text">${esc(rep.text)}</div>` : ''}
-                  ${renderMedia(rep)}
-                  <div class="c-foot"><span class="likes">❤️ ${fmtNum(rep.likes)}</span></div>
-                </div>
-              </div>
-            `).join("");
-            bindPhotoClicks(box);
-            box.dataset.loaded = "1";
-            box.dataset.count = String(items.length);
-            box.style.display = "flex";
-            toggle.textContent = `▴ Скрыть ответы (${items.length})`;
-          } catch (err) {
-            toggle.textContent = "⚠️ Ошибка загрузки";
-          }
+          fetchMoreReplies(box, null);
         });
       }
 
       return wrap;
     }
 
-    async function loadComments(reset = false) {
-      if (loadingMore) return;
+    async function loadComments(reset = false, force = false) {
+      if (loadingMore && !reset) return;
       loadingMore = true;
       const container = document.getElementById("commentsContainer");
       const moreWrap = document.getElementById("loadMoreWrap");
@@ -608,8 +612,20 @@
       }
 
       try {
-        const res = await fetch(`/api/comments/${videoId}?cursor=${cursor}&count=20`);
+        const res = await fetch(`/api/comments/${videoId}?cursor=${cursor}&count=20${force ? "&force=1" : ""}`, {
+          headers: apiHeaders()
+        });
         const data = await res.json();
+
+        if (!res.ok || data.error) {
+          const msg = data.error || `Ошибка сервера (${res.status})`;
+          if (reset) {
+            container.innerHTML = `<div class="state-box">⚠️ ${esc(msg)}</div>`;
+          }
+          moreBtn.disabled = false;
+          moreBtn.textContent = "Показать ещё";
+          return;
+        }
 
         if (reset) container.innerHTML = "";
 
@@ -640,18 +656,18 @@
       }
     }
 
-    document.getElementById("loadMoreBtn").addEventListener("click", () => loadComments(false));
+    document.getElementById("loadMoreBtn").addEventListener("click", () => loadComments(false, false));
     document.getElementById("refreshBtn").addEventListener("click", () => {
-      loadStats();
-      loadComments(true);
+      loadStats(true);
+      loadComments(true, true);
     });
 
     if (!videoId) {
       document.getElementById("commentsContainer").innerHTML =
         `<div class="state-box">Откройте это окно через кнопку <b>💬 Комментарии</b> под любым видео в канале.</div>`;
     } else {
-      loadStats();
-      loadComments(true);
+      loadStats(false);
+      loadComments(true, false);
     }
   </script>
 </body>

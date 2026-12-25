@@ -1,7 +1,5 @@
-aiogram
+aiogram>=3.27.0,<4
+aiohttp>=3.10.0,<4
 yt-dlp>=2026.12.12
-requests
-beautifulsoup4
-python-dotenv
-curl_cffi
-
+python-dotenv>=1.0.0,<2
+curl_cffi>=0.7.0
