@@ -416,7 +416,7 @@
         }
       }
       if (sticker) {
-        out += `<img class="c-sticker" src="${esc(sticker)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'" />`;
+        out += `<img class="c-sticker c-photo" src="${esc(sticker)}" data-full="${esc(sticker)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'" />`;
       }
       out += `</div>`;
       return out;

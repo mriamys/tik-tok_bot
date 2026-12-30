@@ -93,11 +93,45 @@ def classify_ytdlp_error(stderr: str) -> str:
     return (lines[0] if lines else cleaned)[:160]
 
 
-def _extract_first_url(obj) -> str:
+def _extract_first_url(obj, prefer_web_format: bool = False) -> str:
     if not isinstance(obj, dict):
         return ""
     urls = obj.get("url_list") or []
-    return str(urls[0]) if urls else ""
+    if not urls:
+        return ""
+    if prefer_web_format:
+        for u in urls:
+            low = str(u).lower().split("?")[0]
+            if low.endswith((".jpeg", ".jpg", ".webp", ".awebp", ".png", ".gif")):
+                return str(u)
+    return str(urls[0])
+
+
+def _extract_resolution_url(url_group) -> str:
+    """Извлекает URL из TikTok-группы разрешений (mid/high/low_resolution_url или прямой url_list)."""
+    if not isinstance(url_group, dict):
+        return ""
+    direct = _extract_first_url(url_group)
+    if direct:
+        return direct
+    for key in ("mid_resolution_url", "high_resolution_url", "low_resolution_url"):
+        u = _extract_first_url(url_group.get(key))
+        if u:
+            return u
+    return ""
+
+
+def _extract_sticker_url(cm: dict) -> str:
+    """Извлекает URL гифки/видео-стикера из cmt_sticker_struct или legacy sticker."""
+    for field in ("cmt_sticker_struct", "sticker"):
+        st = cm.get(field)
+        if not isinstance(st, dict):
+            continue
+        for key in ("animated_url", "animate_url", "static_url", "thumbnail"):
+            u = _extract_resolution_url(st.get(key))
+            if u:
+                return u
+    return ""
 
 
 def _fetch_rehydration_json(url: str) -> tuple[dict, str]:
@@ -179,21 +213,17 @@ def _parse_comment_item(cm: dict) -> dict:
     for img_item in (cm.get("image_list") or []):
         if not isinstance(img_item, dict):
             continue
-        origin = _extract_first_url(img_item.get("origin_url"))
-        medium = _extract_first_url(img_item.get("medium_url")) or _extract_first_url(img_item.get("crop_url"))
+        origin = _extract_first_url(img_item.get("origin_url"), prefer_web_format=True)
+        medium = (
+            _extract_first_url(img_item.get("medium_url"), prefer_web_format=True)
+            or _extract_first_url(img_item.get("crop_url"), prefer_web_format=True)
+        )
         thumb = medium or origin
         full = origin or medium
         if thumb:
             images.append({"thumb": thumb, "full": full})
 
-    sticker_url = ""
-    sticker = cm.get("sticker")
-    if isinstance(sticker, dict):
-        sticker_url = (
-            _extract_first_url(sticker.get("animate_url"))
-            or _extract_first_url(sticker.get("static_url"))
-            or _extract_first_url(sticker.get("thumbnail"))
-        )
+    sticker_url = _extract_sticker_url(cm)
 
     return {
         "cid": str(cm.get("cid") or ""),
