@@ -61,14 +61,14 @@ async def main():
 
     polling_task = asyncio.create_task(dp.start_polling(bot))
     video_check_task = asyncio.create_task(worker.check_videos(bot))
-    backup_task = asyncio.create_task(worker.daily_db_backup(bot))
+    # DB backups moved to centralized Cloudflare R2 systemd timer on VPS
     stats_task = asyncio.create_task(worker.refresh_recent_post_stats(bot))
 
     try:
         await polling_task
     finally:
         logger.info("Останавливаем задачи...")
-        core_tasks = [video_check_task, backup_task, stats_task, *list(worker.background_tasks)]
+        core_tasks = [video_check_task, stats_task, *list(worker.background_tasks)]
         for t in core_tasks:
             t.cancel()
         await asyncio.gather(*core_tasks, return_exceptions=True)
